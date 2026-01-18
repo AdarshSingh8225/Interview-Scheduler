@@ -1,0 +1,172 @@
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+
+
+public class Main {
+
+    
+
+    enum Role {
+        HR, INTERVIEWER, CANDIDATE
+    }
+
+    enum InterviewStatus {
+        SCHEDULED, CANCELLED, COMPLETED
+    }
+
+    
+
+    static class User {
+        private final String userId;
+        private final String name;
+        private final Role role;
+
+        User(String userId, String name, Role role) {
+            this.userId = userId;
+            this.name = name;
+            this.role = role;
+        }
+
+        String getUserId() {
+            return userId;
+        }
+    }
+
+    static class Interview {
+        private final String interviewId;
+        private final String interviewerId;
+        private final String candidateId;
+        private final LocalDateTime start;
+        private final LocalDateTime end;
+        private InterviewStatus status;
+
+        Interview(String interviewId, String interviewerId,
+                  String candidateId, LocalDateTime start, LocalDateTime end) {
+            this.interviewId = interviewId;
+            this.interviewerId = interviewerId;
+            this.candidateId = candidateId;
+            this.start = start;
+            this.end = end;
+            this.status = InterviewStatus.SCHEDULED;
+        }
+
+        boolean overlaps(Interview other) {
+            return start.isBefore(other.end) && other.start.isBefore(end);
+        }
+
+        void cancel() {
+            this.status = InterviewStatus.CANCELLED;
+        }
+
+        boolean isExpired() {
+            return end.isBefore(LocalDateTime.now());
+        }
+
+        @Override
+        public String toString() {
+            return interviewId + " | " + status +
+                    " | Interviewer=" + interviewerId +
+                    " | Candidate=" + candidateId +
+                    " | " + start + " -> " + end;
+        }
+    }
+
+   
+    static class InterviewService {
+
+        private final List<Interview> interviews = new ArrayList<>();
+        private final ReentrantLock lock = new ReentrantLock();
+
+        Interview scheduleInterview(String interviewerId,
+                                    String candidateId,
+                                    LocalDateTime start,
+                                    LocalDateTime end) {
+
+            lock.lock();
+            try {
+                Interview newInterview = new Interview(
+                        UUID.randomUUID().toString(),
+                        interviewerId,
+                        candidateId,
+                        start,
+                        end
+                );
+
+                for (Interview existing : interviews) {
+                    if (existing.status == InterviewStatus.SCHEDULED &&
+                            (existing.interviewerId.equals(interviewerId)
+                                    || existing.candidateId.equals(candidateId)) &&
+                            existing.overlaps(newInterview)) {
+
+                        throw new RuntimeException(" Interview time conflict detected!");
+                    }
+                }
+
+                interviews.add(newInterview);
+                return newInterview;
+
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        void autoCancelExpired() {
+            for (Interview interview : interviews) {
+                if (interview.status == InterviewStatus.SCHEDULED &&
+                        interview.isExpired()) {
+                    interview.cancel();
+                }
+            }
+        }
+
+        void printAllInterviews() {
+            interviews.forEach(System.out::println);
+        }
+    }
+
+    
+    static class AutoCancelScheduler {
+        static void start(InterviewService service) {
+            ScheduledExecutorService scheduler =
+                    Executors.newSingleThreadScheduledExecutor();
+
+            scheduler.scheduleAtFixedRate(
+                    service::autoCancelExpired,
+                    5,
+                    5,
+                    TimeUnit.SECONDS
+            );
+        }
+    }
+
+
+
+    public static void main(String[] args) throws InterruptedException {
+
+        InterviewService service = new InterviewService();
+        AutoCancelScheduler.start(service);
+
+        User hr = new User("U1", "HR", Role.HR);
+        User interviewer = new User("U2", "Interviewer", Role.INTERVIEWER);
+        User candidate = new User("U3", "Candidate", Role.CANDIDATE);
+
+        System.out.println(" Scheduling interview...");
+
+        service.scheduleInterview(
+                interviewer.getUserId(),
+                candidate.getUserId(),
+                LocalDateTime.now().plusSeconds(3),
+                LocalDateTime.now().plusSeconds(8)
+        );
+
+        Thread.sleep(10000);
+
+        System.out.println("\n📋 Interview Records:");
+        service.printAllInterviews();
+    }
+}
